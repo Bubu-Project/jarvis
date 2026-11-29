@@ -124,8 +124,19 @@ class CommandRouter(private val ex: ActionExecutor, private val sys: SystemActio
             }
 
             has("call", "कॉल", "फोन", "फ़ोन") -> {
-                val name = dropWords("call", "कॉल", "फोन", "फ़ोन", "को", "करो", "कर", "लगाओ", "लगा", "दो", "से", "बात")
-                if (name.isBlank()) "किसे कॉल करना है?" else ex.callContactSpeak(name)
+                // "स्पीकर" (ya uska galat suna hua roop) bola ho to call judte hi speaker on hoga
+                fun isSpk(w: String) = w == "speaker" || fuzzyRatio(norm(w), norm("स्पीकर")) >= 0.7
+                val speakerAsked = toks.any { isSpk(it) }
+                val name = dropWords(
+                    "call", "कॉल", "फोन", "फ़ोन", "को", "करो", "कर", "लगाओ", "लगा", "दो", "से", "बात",
+                    "और", "पर", "में", "मे", "डालो", "डाल", "ऑन", "on", "भी", "फिर"
+                ).split(" ").filter { !isSpk(it) }.joinToString(" ")
+                if (name.isBlank()) {
+                    "किसे कॉल करना है?"
+                } else {
+                    if (speakerAsked) JarvisEvents.speakerUntil = System.currentTimeMillis() + 45_000L
+                    ex.callContactSpeak(name)
+                }
             }
 
             // Music ke buttons: "गाना" wale YouTube branch se pehle
