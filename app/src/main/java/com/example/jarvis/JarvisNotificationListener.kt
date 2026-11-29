@@ -8,6 +8,9 @@ import android.service.notification.StatusBarNotification
 object JarvisEvents {
     // (ऐप का naam, bhejne wala, message)
     @Volatile var onMessage: ((String, String, String) -> Unit)? = null
+
+    // Is samay tak jo call judegi wo speaker par jayegi ("स्पीकर पर डालो" bolne par lagta hai)
+    @Volatile var speakerUntil: Long = 0L
 }
 
 // WhatsApp / SMS / Telegram ka message aane par Jarvis bolta hai.
