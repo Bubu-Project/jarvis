@@ -46,6 +46,9 @@ class PhoneCallHandler(
     private var registered = false
     private var savedRinger: Int? = null
     private var decisionStarted = false
+
+    // true karne par har call (jo Jarvis uthaye ya lagaye) speaker par jayegi, bolne ki zaroorat nahi
+    private val alwaysSpeaker = false
     private var acceptedByUs = false
     private var speakerTouched = false
     private var savedRingVol: Int? = null
@@ -151,7 +154,9 @@ class PhoneCallHandler(
         speaker.stop()
         onCallStarted()
         // Jarvis ne call uthayi ho to speaker par daalo (jud jane ke baad, kai baar koshish)
-        if (acceptedByUs) handler.postDelayed({ enableSpeaker(0) }, 1200)
+        if (alwaysSpeaker || System.currentTimeMillis() < JarvisEvents.speakerUntil) {
+            handler.postDelayed({ enableSpeaker(0) }, 1200)
+        }
     }
 
     private fun onIdle() {
@@ -174,6 +179,7 @@ class PhoneCallHandler(
             speakerTouched = false
         }
         acceptedByUs = false
+        JarvisEvents.speakerUntil = 0L
         DebugLogger.log("CALL", "Call khatam")
         if (missed && !who.isNullOrBlank()) {
             handler.postDelayed({
@@ -281,7 +287,10 @@ class PhoneCallHandler(
         val accept = listOf("उठा", "हाँ", "हां", "रिसीव", "receive", "answer", "ले लो", "बात", "yes", "जी", "ओके", "okay")
         when {
             reject.any { t.contains(it) } -> rejectCall()
-            accept.any { t.contains(it) } -> acceptCall()
+            accept.any { t.contains(it) } -> {
+                if (wantsSpeaker(t)) JarvisEvents.speakerUntil = System.currentTimeMillis() + 20_000L
+                acceptCall()
+            }
             else -> listenForDecision(attempt + 1)
         }
     }
@@ -394,5 +403,12 @@ class PhoneCallHandler(
             am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_HEADSETHOOK))
             am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_HEADSETHOOK))
         } catch (_: Exception) {}
+    }
+
+    // "स्पीकर" bola gaya ya nahi (galat suna ho tab bhi pakadta hai)
+    private fun wantsSpeaker(text: String): Boolean {
+        val t = text.lowercase()
+        if (t.contains("speaker") || t.contains("स्पीकर") || t.contains("स्पिकर") || t.contains("लाउड")) return true
+        return t.split(" ").any { it.length >= 4 && fuzzyRatio(it, "स्पीकर") >= 0.7 }
     }
 }
