@@ -16,6 +16,7 @@ import android.os.Looper
 import android.provider.ContactsContract
 import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
+import android.view.KeyEvent
 import androidx.core.content.ContextCompat
 import java.io.File
 
@@ -144,6 +145,7 @@ class PhoneCallHandler(
         cancelAnnounce()
         ringing = false
         inCall = true
+        DebugLogger.log("CALL", "Call jud gayi (OFFHOOK)")
         restoreRinger()
         try { audioRecorder.stopRecording() } catch (_: Exception) {}
         speaker.stop()
@@ -217,11 +219,36 @@ class PhoneCallHandler(
         listenForDecision(0)
     }
 
+    // Wav file ki sabse tez awaaz naapta hai. 0 ke aaspaas matlab mic ko kuch mila hi nahi
+    private fun peakOf(f: File): Int {
+        return try {
+            val bytes = f.readBytes()
+            var peak = 0
+            var i = 44
+            while (i + 1 < bytes.size) {
+                val v = ((bytes[i + 1].toInt() shl 8) or (bytes[i].toInt() and 0xFF)).toShort().toInt()
+                val abs = if (v < 0) -v else v
+                if (abs > peak) peak = abs
+                i += 2
+            }
+            peak
+        } catch (e: Exception) { -1 }
+    }
+
     private fun listenForDecision(attempt: Int) {
         if (!ringing || attempt > 3) return
         val f = File(context.cacheDir, "call_decision.wav")
+        var gotAudio = false
+        DebugLogger.log("CALL", "Mic chalu (koshish $attempt), bolo: उठाओ ya काट दो")
+        handler.postDelayed({
+            if (ringing && !gotAudio) {
+                DebugLogger.log("CALL", "8 second se koi awaaz nahi mili (call ke dauran phone mic band kar sakta hai)")
+            }
+        }, 8000)
         audioRecorder.startRecording(f) {
+            gotAudio = true
             if (ringing) {
+                DebugLogger.log("CALL", "Awaaz mili: ${f.length()} bytes, tez=${peakOf(f)}")
                 if (f.length() < 2000) {
                     listenForDecision(attempt + 1)
                 } else {
@@ -234,10 +261,12 @@ class PhoneCallHandler(
                         // Phone ke andar hi suno (turant, server ke bina)
                         localRecognizer.recognize(f) { local ->
                             if (ringing) {
+                                DebugLogger.log("CALL", "Phone ne suna: $local")
                                 if (local.isBlank()) viaServer() else handleDecision(local, attempt)
                             }
                         }
                     } else {
+                        DebugLogger.log("CALL", "Offline engine taiyar nahi, server se sun raha hoon")
                         viaServer()
                     }
                 }
@@ -265,7 +294,8 @@ class PhoneCallHandler(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 acceptedByUs = true
                 tm.acceptRingingCall()
-                DebugLogger.log("CALL", "Call utha li")
+                DebugLogger.log("CALL", "acceptRingingCall chala diya (jud gayi ya nahi, ye aage dikhega)")
+                ensureAnswered()
             }
         } catch (e: Exception) {
             DebugLogger.log("CALL", "Call uthane ki permission nahi: ${e.message}")
@@ -280,7 +310,8 @@ class PhoneCallHandler(
             val tm = context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 tm.endCall()
-                DebugLogger.log("CALL", "Call kaat di")
+                DebugLogger.log("CALL", "endCall chala diya")
+                ensureRejected()
             } else {
                 speaker.speak("सर, इस फ़ोन पर मैं कॉल नहीं काट सकता।")
             }
@@ -327,6 +358,41 @@ class PhoneCallHandler(
                 @Suppress("DEPRECATION")
                 am.isSpeakerphoneOn = false
             }
+        } catch (_: Exception) {}
+    }
+
+    // Kuch phone (Realme, Oppo) seedha call uthane ko ignore karte hain.
+    // Tab: 1) call ki notification ka Answer button, 2) headset ka button
+    private fun ensureAnswered() {
+        handler.postDelayed({
+            if (ringing && !inCall) {
+                DebugLogger.log("CALL", "Call abhi tak nahi uthi. Notification ka Answer button try kar raha hoon")
+                val ok = JarvisNotificationListener.instance?.triggerCallAction(true) ?: false
+                if (!ok) DebugLogger.log("CALL", "Notification access nahi hai ya Answer button nahi mila")
+            }
+        }, 1500)
+        handler.postDelayed({
+            if (ringing && !inCall) {
+                DebugLogger.log("CALL", "Ab headset ka button daba raha hoon")
+                pressHeadsetHook()
+            }
+        }, 3200)
+    }
+
+    private fun ensureRejected() {
+        handler.postDelayed({
+            if (ringing && !inCall) {
+                val ok = JarvisNotificationListener.instance?.triggerCallAction(false) ?: false
+                DebugLogger.log("CALL", if (ok) "Notification ka Decline button dabaya" else "Call kaatne ka doosra tareeka nahi chala")
+            }
+        }, 1500)
+    }
+
+    private fun pressHeadsetHook() {
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_HEADSETHOOK))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_HEADSETHOOK))
         } catch (_: Exception) {}
     }
 }
