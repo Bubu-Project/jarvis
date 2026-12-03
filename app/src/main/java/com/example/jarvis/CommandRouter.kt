@@ -93,6 +93,35 @@ class CommandRouter(private val ex: ActionExecutor, private val sys: SystemActio
 
             has("तारीख", "तारिख", "कौन सा दिन", "what date") -> sys.currentDate()
 
+            // WhatsApp message: SMS wali branch se pehle. "राहुल को व्हाट्सएप पर मैसेज भेजो कि मैं आ रहा हूँ"
+            has("व्हाट्सएप", "व्हाट्सऐप", "वॉट्सएप", "वाट्सएप", "whatsapp") &&
+                has("मैसेज", "मेसेज", "message", "भेजो", "भेज", "करो", "कि", "लिखो") -> {
+                fun isWa(w: String) = w == "whatsapp" || fuzzyRatio(norm(w), norm("व्हाट्सएप")) >= 0.6
+                val stop = setOf(
+                    "में", "मे", "पर", "से", "भेजो", "भेज", "मैसेज", "मेसेज", "message",
+                    "करो", "कर", "दो", "send", "एक", "भेजना", "लिखो"
+                )
+                val tokens = cmd.split(" ").map { it.trim(',', '.', '।', '!', '?') }.filter { it.isNotBlank() }
+                val ki = tokens.indexOf("कि")
+                val ko = tokens.indexOf("को")
+                var nameToks: List<String> = emptyList()
+                var msgToks: List<String> = emptyList()
+                if (ki >= 0) {
+                    nameToks = tokens.take(ki)
+                    msgToks = tokens.drop(ki + 1)
+                } else if (ko >= 0) {
+                    nameToks = tokens.take(ko)
+                    msgToks = tokens.drop(ko + 1).dropWhile { isWa(it) || it in stop }
+                }
+                val name = nameToks.filter { it != "को" && !isWa(it) && it !in stop }.joinToString(" ")
+                val msg = msgToks.joinToString(" ")
+                when {
+                    name.isBlank() -> "किसे व्हाट्सएप करना है? ऐसे बोलिए: राहुल को व्हाट्सएप पर मैसेज भेजो कि मैं आ रहा हूँ।"
+                    msg.isBlank() -> "$name को क्या मैसेज भेजना है?"
+                    else -> ex.sendWhatsApp(name, msg)
+                }
+            }
+
             // Message pehle: message ke text mein "फोन"/"कॉल" ho sakta hai
             has("मैसेज", "message", "sms", "संदेश") -> {
                 val key = listOf("मैसेज", "मेसेज", "message", "sms", "संदेश").firstOrNull { cmd.contains(it) } ?: ""
