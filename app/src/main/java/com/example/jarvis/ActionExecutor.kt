@@ -130,6 +130,9 @@ class ActionExecutor(private val context: Context) {
         return out
     }
 
+    // Pichhli khoj mein naam kitna pakka mila (0.0 se 1.0). WhatsApp bhejne se pehle dekhte hain
+    @Volatile var lastMatchScore = 0.0
+
     // Sabse milta-julta contact dhundta hai (thoda galat bola ho tab bhi)
     fun findContact(query: String): Contact? {
         val q = toLatin(CONTACT_ALIASES[query.trim()] ?: query)
@@ -150,6 +153,7 @@ class ActionExecutor(private val context: Context) {
                 best = c
             }
         }
+        lastMatchScore = bestScore
         return if (bestScore >= 0.6) best else null
     }
 
@@ -196,6 +200,46 @@ class ActionExecutor(private val context: Context) {
     fun callContact(name: String): Boolean = callContactSpeak(name).contains("कॉल लगा रहा")
 
     fun sendSms(name: String, message: String): Boolean = sendSmsSpeak(name, message).contains("भेज दिया")
+
+    // ---------------- WhatsApp ----------------
+    private fun waNumber(raw: String): String {
+        var d = raw.filter { it.isDigit() }
+        if (d.startsWith("00")) {
+            d = d.drop(2)
+        } else if (d.length == 11 && d.startsWith("0")) {
+            d = d.drop(1)
+        }
+        if (d.length == 10) d = "91$d"   // 10 ankon ka number ho to India (91) maan liya
+        return d
+    }
+
+    // Chat kholta hai (message pehle se likha hua), phir Accessibility Send dabati hai.
+    // Naam pakka na ho to Send nahi dabata, galat insaan ko message jane se bachane ke liye
+    fun sendWhatsApp(query: String, message: String): String {
+        if (!hasPerm(Manifest.permission.READ_CONTACTS)) return "कॉन्टैक्ट पढ़ने की अनुमति नहीं है।"
+        val c = findContact(query) ?: return "$query नाम का कॉन्टैक्ट नहीं मिला।"
+        val sure = lastMatchScore >= 0.8
+        val uri = Uri.parse("https://wa.me/${waNumber(c.number)}?text=${Uri.encode(message)}")
+        for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+            try {
+                val i = Intent(Intent.ACTION_VIEW, uri)
+                i.setPackage(pkg)
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(i)
+                if (!sure) {
+                    return "${c.name} का चैट खोल दिया है, मैसेज तैयार है। नाम पक्का नहीं था, इसलिए भेजना आप खुद दबाइए।"
+                }
+                val svc = JarvisAccessibilityService.instance
+                    ?: return "व्हाट्सएप में मैसेज तैयार है। भेजने के लिए Jarvis Permissions में Accessibility चालू कीजिए।"
+                svc.sendWhatsAppMessage { ok ->
+                    DebugLogger.log("ACCESS", if (ok) "WhatsApp message gaya" else "Send button nahi mila")
+                }
+                return "${c.name} को व्हाट्सएप मैसेज भेज रहा हूँ।"
+            } catch (_: Exception) {
+            }
+        }
+        return "व्हाट्सएप नहीं खुल पाया।"
+    }
 
     // ---------------- YouTube / Apps ----------------
     fun playOnYoutube(query: String) {
