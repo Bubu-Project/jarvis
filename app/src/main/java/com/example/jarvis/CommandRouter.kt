@@ -38,7 +38,8 @@ class CommandRouter(private val ex: ActionExecutor, private val sys: SystemActio
             has("कितने बजे", "कितना बजा", "समय क्या", "टाइम क्या", "तारीख", "तारिख") ||
             (has("आवाज", "volume", "वॉल्यूम", "साउंड") &&
                 has("बढ़ा", "बढा", "ज्यादा", "तेज", "फुल", "कम", "घटा", "धीमा", "धीरे", "म्यूट", "बंद")) ||
-            has("अगला गाना", "पिछला गाना", "गाना रोको", "गाना बंद") ||
+            (has("अगला", "नेक्स्ट", "next", "स्किप", "skip", "पिछला", "पीछे", "बैक", "back", "रोको", "पॉज", "pause", "बंद") &&
+                (has("गाना", "सॉन्ग", "song", "म्यूजिक", "music") || toks.size <= 2)) ||
             has("ब्लूटूथ", "bluetooth", "वाईफाई", "वाई-फाई", "wifi") ||
             has("ब्राइटनेस", "brightness")
     }
@@ -155,10 +156,10 @@ class CommandRouter(private val ex: ActionExecutor, private val sys: SystemActio
             has("call", "कॉल", "फोन", "फ़ोन") -> {
                 // "स्पीकर" (ya uska galat suna hua roop) bola ho to call judte hi speaker on hoga
                 fun isSpk(w: String) = w == "speaker" || fuzzyRatio(norm(w), norm("स्पीकर")) >= 0.7
-                val speakerAsked = toks.any { isSpk(it) }
+                val speakerAsked = toks.any { isSpk(it) } || toks.contains("डालो") || toks.contains("डाल") || toks.contains("एसपी")
                 val name = dropWords(
                     "call", "कॉल", "फोन", "फ़ोन", "को", "करो", "कर", "लगाओ", "लगा", "दो", "से", "बात",
-                    "और", "पर", "में", "मे", "डालो", "डाल", "ऑन", "on", "भी", "फिर"
+                    "और", "पर", "में", "मे", "डालो", "डाल", "ऑन", "on", "भी", "फिर", "एसपी"
                 ).split(" ").filter { !isSpk(it) }.joinToString(" ")
                 if (name.isBlank()) {
                     "किसे कॉल करना है?"
@@ -168,10 +169,22 @@ class CommandRouter(private val ex: ActionExecutor, private val sys: SystemActio
                 }
             }
 
-            // Music ke buttons: "गाना" wale YouTube branch se pehle
-            has("अगला गाना", "next song", "नेक्स्ट", "अगला") -> { sys.musicNext(); "" }
-            has("पिछला गाना", "previous", "पिछला") -> { sys.musicPrevious(); "" }
-            has("गाना रोको", "गाना बंद", "म्यूजिक बंद", "pause", "पॉज") -> { sys.musicPause(); "" }
+            // Music ke buttons (Spotify / YouTube / jo bhi chal raha ho): "अगला", "पिछला", "बैक", "रोको"
+            has("अगला", "नेक्स्ट", "next", "स्किप", "skip", "आगे वाला") &&
+                (has("गाना", "सॉन्ग", "song", "म्यूजिक", "music") || toks.size <= 2) -> {
+                sys.musicNext()
+                ""
+            }
+            has("पिछला", "पीछे", "बैक", "back", "previous", "पहले वाला") &&
+                (has("गाना", "सॉन्ग", "song", "म्यूजिक", "music") || toks.size <= 2) -> {
+                sys.musicPrevious()
+                ""
+            }
+            has("रोको", "पॉज", "pause", "बंद") &&
+                has("गाना", "सॉन्ग", "song", "म्यूजिक", "music") -> {
+                sys.musicPause()
+                ""
+            }
 
             has("रास्ता", "रूट", "नेविगेट", "navigate", "directions") -> {
                 val dest = dropWords(
@@ -228,18 +241,28 @@ class CommandRouter(private val ex: ActionExecutor, private val sys: SystemActio
                 if (on) "टॉर्च चालू कर दी।" else "टॉर्च बंद कर दी।"
             }
 
-            has("youtube", "यूट्यूब", "गाना", "play", "प्ले") -> {
-                val q = strip(
-                    "youtube", "यूट्यूब", "play", "प्ले", "पर", "on", "चलाओ", "चला", "सुनाओ", "सुना",
-                    "बजाओ", "बजा", "गाना", "खोलो"
+            // Gaana: "यूट्यूब" bola to YouTube, "स्पॉटिफाई" bola ya Spotify installed hai to Spotify
+            has("youtube", "यूट्यूब", "गाना", "play", "प्ले", "spotify", "स्पॉटिफाई", "स्पोटिफाई") -> {
+                val wantsYoutube = has("youtube", "यूट्यूब")
+                val wantsSpotify = has("spotify", "स्पॉटिफाई", "स्पोटिफाई") ||
+                    (!wantsYoutube && ex.isInstalled("com.spotify.music"))
+                // poore shabd hatate hain, taaki gaane ke naam ke andar ke akshar na katein
+                val q = dropWords(
+                    "youtube", "यूट्यूब", "spotify", "स्पॉटिफाई", "स्पोटिफाई", "play", "प्ले", "पर", "में", "on",
+                    "चलाओ", "चला", "सुनाओ", "सुना", "बजाओ", "बजा", "गाना", "खोलो", "लगाओ", "लगा", "दो",
+                    "एक", "song", "सॉन्ग"
                 )
-                if (q.isBlank()) {
-                    ex.openApp("youtube")
-                    ""
+                if (wantsSpotify) {
+                    if (q.isBlank()) {
+                        // naam nahi bola: "खोलो" bola to ऐप kholo, warna jo chal raha tha wahi chalu karo
+                        if (has("खोलो", "open")) ex.openApp("spotify") else sys.musicPlay()
+                    } else if (!ex.playOnSpotify(q)) {
+                        ex.playOnYoutube(q)   // Spotify na khule to YouTube par
+                    }
                 } else {
-                    ex.playOnYoutube(q)
-                    ""
+                    if (q.isBlank()) ex.openApp("youtube") else ex.playOnYoutube(q)
                 }
+                ""
             }
 
             has("camera", "कैमरा") -> {
