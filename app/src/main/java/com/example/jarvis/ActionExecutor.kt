@@ -1,6 +1,7 @@
 package com.example.jarvis
 
 import android.Manifest
+import android.app.SearchManager
 import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
@@ -239,6 +240,46 @@ class ActionExecutor(private val context: Context) {
             }
         }
         return "व्हाट्सएप नहीं खुल पाया।"
+    }
+
+    // ---------------- Spotify ----------------
+    fun isInstalled(pkg: String): Boolean =
+        try {
+            context.packageManager.getPackageInfo(pkg, 0)
+            true
+        } catch (e: Exception) {
+            false
+        }
+
+    // Spotify ko "is gaane ko dhundho aur bajao" bhejta hai.
+    // Free account par Spotify aksar sahi gaana chunne ki jagah shuffle karta hai, Premium par seedha bajta hai
+    fun playOnSpotify(query: String): Boolean {
+        val pkg = "com.spotify.music"
+        if (!isInstalled(pkg)) {
+            DebugLogger.log("MUSIC", "Spotify installed nahi hai")
+            return false
+        }
+        return try {
+            val i = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
+            i.setPackage(pkg)
+            i.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+            i.putExtra(SearchManager.QUERY, query)
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(i)
+            DebugLogger.log("MUSIC", "Spotify ko bheja: $query")
+            true
+        } catch (e: Exception) {
+            DebugLogger.log("MUSIC", "Spotify play nahi hua, search khol raha hoon: ${e.message}")
+            try {
+                val i2 = Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:" + Uri.encode(query)))
+                i2.setPackage(pkg)
+                i2.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(i2)
+                true
+            } catch (e2: Exception) {
+                false
+            }
+        }
     }
 
     // ---------------- YouTube / Apps ----------------
