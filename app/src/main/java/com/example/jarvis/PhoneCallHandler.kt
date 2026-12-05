@@ -46,6 +46,7 @@ class PhoneCallHandler(
     private var registered = false
     private var savedRinger: Int? = null
     private var decisionStarted = false
+    private var speakerClicked = false
 
     // true karne par har call (jo Jarvis uthaye ya lagaye) speaker par jayegi, bolne ki zaroorat nahi
     private val alwaysSpeaker = false
@@ -140,7 +141,7 @@ class PhoneCallHandler(
                 announce()
             }
             announceTask = task
-            handler.postDelayed(task, 900)
+            handler.postDelayed(task, 600)
         }
     }
 
@@ -180,6 +181,7 @@ class PhoneCallHandler(
         }
         acceptedByUs = false
         JarvisEvents.speakerUntil = 0L
+        speakerClicked = false
         DebugLogger.log("CALL", "Call khatam")
         if (missed && !who.isNullOrBlank()) {
             handler.postDelayed({
@@ -197,8 +199,8 @@ class PhoneCallHandler(
         val name = if (!num.isNullOrBlank()) lookupName(num) else null
         lastName = name
         val say = when {
-            name != null -> "सर, $name का फ़ोन आ रहा है। उठाऊँ या काट दूँ?"
-            !num.isNullOrBlank() -> "सर, एक अनजान नंबर से फ़ोन आ रहा है। उठाऊँ या काट दूँ?"
+            name != null -> "सर, $name का फ़ोन। उठाऊँ या काट दूँ?"
+            !num.isNullOrBlank() -> "सर, अनजान नंबर का फ़ोन। उठाऊँ या काट दूँ?"
             else -> "सर, फ़ोन आ रहा है। उठाऊँ या काट दूँ?"
         }
         DebugLogger.log("CALL", say)
@@ -248,7 +250,7 @@ class PhoneCallHandler(
         DebugLogger.log("CALL", "Mic chalu (koshish $attempt), bolo: उठाओ ya काट दो")
         handler.postDelayed({
             if (ringing && !gotAudio) {
-                DebugLogger.log("CALL", "8 second se koi awaaz nahi mili (call ke dauran phone mic band kar sakta hai)")
+                DebugLogger.log("CALL", "8 second ho gaye, abhi tak awaaz poori nahi aayi (jaldi bolo, call kat sakti hai)")
             }
         }, 8000)
         audioRecorder.startRecording(f) {
@@ -265,7 +267,7 @@ class PhoneCallHandler(
                     }
                     if (localRecognizer.isReady()) {
                         // Phone ke andar hi suno (turant, server ke bina)
-                        localRecognizer.recognize(f) { local ->
+                        localRecognizer.recognize(trimSilence(f)) { local ->
                             if (ringing) {
                                 DebugLogger.log("CALL", "Phone ne suna: $local")
                                 if (local.isBlank()) viaServer() else handleDecision(local, attempt)
@@ -339,7 +341,12 @@ class PhoneCallHandler(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val dev = am.availableCommunicationDevices
                     .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-                if (dev != null) am.setCommunicationDevice(dev)
+                if (dev != null) {
+                    val r = am.setCommunicationDevice(dev)
+                    DebugLogger.log("CALL", "setCommunicationDevice=$r")
+                } else {
+                    DebugLogger.log("CALL", "Speaker device list mein nahi mila")
+                }
             } else {
                 @Suppress("DEPRECATION")
                 am.isSpeakerphoneOn = true
@@ -351,7 +358,20 @@ class PhoneCallHandler(
                 am.isSpeakerphoneOn
             }
             DebugLogger.log("CALL", "Speaker koshish $attempt: " + if (on) "ON" else "abhi nahi")
-            if (!on) handler.postDelayed({ enableSpeaker(attempt + 1) }, 1500)
+            if (!on) {
+                // Android seedha speaker na lagane de to call screen ka Speaker button Accessibility se dabate hain.
+                // Screen der se aaye to agli koshish mein dobara (kamyab hone par ruk jata hai)
+                if (attempt >= 1 && !speakerClicked) {
+                    val svc = JarvisAccessibilityService.instance
+                    if (svc == null) {
+                        DebugLogger.log("CALL", "Accessibility chalu nahi hai, speaker haath se dabana padega")
+                        speakerClicked = true
+                    } else if (svc.clickSpeaker()) {
+                        speakerClicked = true
+                    }
+                }
+                handler.postDelayed({ enableSpeaker(attempt + 1) }, 1500)
+            }
         } catch (e: Exception) {
             DebugLogger.log("CALL", "Speaker nahi laga: ${e.message}")
             handler.postDelayed({ enableSpeaker(attempt + 1) }, 1500)
@@ -409,6 +429,37 @@ class PhoneCallHandler(
     private fun wantsSpeaker(text: String): Boolean {
         val t = text.lowercase()
         if (t.contains("speaker") || t.contains("स्पीकर") || t.contains("स्पिकर") || t.contains("लाउड")) return true
+        // Offline engine "स्पीकर" ko kabhi "एसपी" suna deta hai; "...पर डालो" bhi speaker ka matlab hai
+        if (t.contains("एसपी") || t.contains("डालो") || t.contains("डाल दो")) return true
         return t.split(" ").any { it.length >= 4 && fuzzyRatio(it, "स्पीकर") >= 0.7 }
+    }
+
+    // Shuru ki khamoshi hata deta hai, taaki phone jaldi samajh sake
+    private fun trimSilence(f: File): File {
+        return try {
+            val b = f.readBytes()
+            var first = -1
+            var i = 44
+            while (i + 1 < b.size) {
+                val v = ((b[i + 1].toInt() shl 8) or (b[i].toInt() and 0xFF)).toShort().toInt()
+                if (v > 1500 || v < -1500) {
+                    first = i
+                    break
+                }
+                i += 2
+            }
+            if (first < 0) return f
+            var start = first - 9600          // bolne se 0.3 second pehle se rakhte hain
+            if (start < 44) start = 44
+            if ((start - 44) % 2 != 0) start--
+            val out = File(context.cacheDir, "call_decision_trim.wav")
+            out.outputStream().use { o ->
+                o.write(b, 0, 44)
+                o.write(b, start, b.size - start)
+            }
+            out
+        } catch (e: Exception) {
+            f
+        }
     }
 }
