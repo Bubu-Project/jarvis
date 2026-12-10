@@ -1,6 +1,9 @@
 package com.example.jarvis
 
 import android.content.Context
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
 import okhttp3.OkHttpClient
@@ -118,6 +121,69 @@ class LocalRecognizer(private val context: Context) {
                 DebugLogger.log("LOCAL", "Recognize error: ${e.message}")
             }
             handler.post { onResult(text) }
+        }.start()
+    }
+
+    @Volatile private var liveRunning = false
+
+    fun stopLive() {
+        liveRunning = false
+    }
+
+    // Mic se seedha live sunta hai: bolna khatam hone ka intezaar nahi, jaise hi shabd mile turant pata chal jata hai.
+    // onPartial(text, final) true de to ruk jata hai (ye doosre thread par chalta hai). onEnd main thread par aata hai.
+    // skipMs: shuru ka itna samay chhod deta hai (Jarvis ki apni awaaz ki goonj se bachne ke liye)
+    fun listenLive(maxMs: Long, skipMs: Long, onPartial: (String, Boolean) -> Boolean, onEnd: (String) -> Unit) {
+        val m = model
+        if (m == null) {
+            handler.post { onEnd("") }
+            return
+        }
+        val rate = 16000
+        val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        if (minBuf <= 0) {
+            handler.post { onEnd("") }
+            return
+        }
+        liveRunning = true
+        Thread {
+            var last = ""
+            var ar: AudioRecord? = null
+            var rec: Recognizer? = null
+            try {
+                ar = AudioRecord(
+                    MediaRecorder.AudioSource.MIC, rate,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf * 2
+                )
+                if (ar.state != AudioRecord.STATE_INITIALIZED) throw IllegalStateException("mic nahi mila")
+                rec = Recognizer(m, 16000.0f)
+                ar.startRecording()
+                val buf = ShortArray(1600)
+                val start = System.currentTimeMillis()
+                while (liveRunning && System.currentTimeMillis() - start < maxMs) {
+                    val n = ar.read(buf, 0, buf.size)
+                    if (n <= 0) continue
+                    if (System.currentTimeMillis() - start < skipMs) continue
+                    val isFinal = rec.acceptWaveForm(buf, n)
+                    val text = if (isFinal) {
+                        JSONObject(rec.result).optString("text", "")
+                    } else {
+                        JSONObject(rec.partialResult).optString("partial", "")
+                    }
+                    if (text.isNotBlank()) {
+                        last = text
+                        if (onPartial(text, isFinal)) break
+                    }
+                }
+            } catch (e: Throwable) {
+                DebugLogger.log("LOCAL", "Live sunna nahi chala: ${e.message}")
+            } finally {
+                liveRunning = false
+                try { ar?.stop() } catch (_: Throwable) {}
+                try { ar?.release() } catch (_: Throwable) {}
+                try { rec?.close() } catch (_: Throwable) {}
+            }
+            handler.post { onEnd(last) }
         }.start()
     }
 }
