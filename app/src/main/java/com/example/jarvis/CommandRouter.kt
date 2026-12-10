@@ -95,9 +95,10 @@ class CommandRouter(private val ex: ActionExecutor, private val sys: SystemActio
             has("तारीख", "तारिख", "कौन सा दिन", "what date") -> sys.currentDate()
 
             // WhatsApp message: SMS wali branch se pehle. "राहुल को व्हाट्सएप पर मैसेज भेजो कि मैं आ रहा हूँ"
-            has("व्हाट्सएप", "व्हाट्सऐप", "वॉट्सएप", "वाट्सएप", "whatsapp") &&
+            has("व्हाट्सएप", "व्हाट्सऐप", "वॉट्सएप", "वाट्सएप", "वाटसअप", "वाट्सअप", "व्हाट्सअप", "वॉट्सअप", "व्हॉट्सएप", "व्हॉट्सऐप", "वाटसएप", "whatsapp") &&
                 has("मैसेज", "मेसेज", "message", "भेजो", "भेज", "करो", "कि", "लिखो") -> {
-                fun isWa(w: String) = w == "whatsapp" || fuzzyRatio(norm(w), norm("व्हाट्सएप")) >= 0.6
+                fun isWa(w: String) = w == "whatsapp" || fuzzyRatio(norm(w), norm("व्हाट्सएप")) >= 0.6 ||
+                    fuzzyRatio(norm(w), norm("वाटसअप")) >= 0.6
                 val stop = setOf(
                     "में", "मे", "पर", "से", "भेजो", "भेज", "मैसेज", "मेसेज", "message",
                     "करो", "कर", "दो", "send", "एक", "भेजना", "लिखो"
@@ -252,6 +253,7 @@ class CommandRouter(private val ex: ActionExecutor, private val sys: SystemActio
                     "चलाओ", "चला", "सुनाओ", "सुना", "बजाओ", "बजा", "गाना", "खोलो", "लगाओ", "लगा", "दो",
                     "एक", "song", "सॉन्ग"
                 )
+                DebugLogger.log("MUSIC", "Gaana: spotify=$wantsSpotify, naam=$q")
                 if (wantsSpotify) {
                     if (q.isBlank()) {
                         // naam nahi bola: "खोलो" bola to ऐप kholo, warna jo chal raha tha wahi chalu karo
