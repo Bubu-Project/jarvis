@@ -36,7 +36,7 @@ class PhoneCallHandler(
     private val onCallEnded: () -> Unit      // call khatam: dobara sunna shuru
 ) {
     private val handler = Handler(Looper.getMainLooper())
-    private var ringing = false
+    @Volatile private var ringing = false
     private var inCall = false
     private var announced = false
     private var handledByUs = false
@@ -150,6 +150,7 @@ class PhoneCallHandler(
         ringing = false
         inCall = true
         DebugLogger.log("CALL", "Call jud gayi (OFFHOOK)")
+        localRecognizer.stopLive()
         restoreRinger()
         try { audioRecorder.stopRecording() } catch (_: Exception) {}
         speaker.stop()
@@ -182,6 +183,7 @@ class PhoneCallHandler(
         acceptedByUs = false
         JarvisEvents.speakerUntil = 0L
         speakerClicked = false
+        localRecognizer.stopLive()
         DebugLogger.log("CALL", "Call khatam")
         if (missed && !who.isNullOrBlank()) {
             handler.postDelayed({
@@ -199,9 +201,9 @@ class PhoneCallHandler(
         val name = if (!num.isNullOrBlank()) lookupName(num) else null
         lastName = name
         val say = when {
-            name != null -> "सर, $name का फ़ोन। उठाऊँ या काट दूँ?"
-            !num.isNullOrBlank() -> "सर, अनजान नंबर का फ़ोन। उठाऊँ या काट दूँ?"
-            else -> "सर, फ़ोन आ रहा है। उठाऊँ या काट दूँ?"
+            name != null -> "सर, $name का फ़ोन। उठाऊँ?"
+            !num.isNullOrBlank() -> "सर, अनजान नंबर का फ़ोन। उठाऊँ?"
+            else -> "सर, फ़ोन आ रहा है। उठाऊँ?"
         }
         DebugLogger.log("CALL", say)
         speaker.speak(say, loud = true) { startDecision() }
@@ -224,7 +226,48 @@ class PhoneCallHandler(
         if (!ringing || decisionStarted) return
         decisionStarted = true
         DebugLogger.log("CALL", "Ab bolo: उठाओ ya काट दो")
-        listenForDecision(0)
+        if (localRecognizer.isReady()) liveDecision() else listenForDecision(0)
+    }
+
+    // Thode sakht shabd: galti se kuch aur sun kar call na kat jaye / na uth jaye
+    private val liveAccept = listOf("उठा", "ले लो", "रिसीव", "receive", "answer")
+    private val liveReject = listOf("काट", "रिजेक्ट", "reject", "decline", "मत उठा", "नहीं उठा", "कट कर")
+
+    // Phone ke andar live sunta hai: "उठाओ" bolte hi call uthti hai (bolna khatam hone ka intezaar nahi)
+    private fun liveDecision() {
+        DebugLogger.log("CALL", "Live sun raha hoon")
+        var matchedAt = 0L
+        localRecognizer.listenLive(25000L, 600L, { text, isFinal ->
+            if (!ringing) {
+                true
+            } else {
+                val t = text.lowercase()
+                val reject = liveReject.any { t.contains(it) }
+                val accept = liveAccept.any { t.contains(it) }
+                val now = System.currentTimeMillis()
+                if ((reject || accept) && matchedAt == 0L) matchedAt = now
+                // "उठाओ" ke baad 1 second tak "स्पीकर" ka intezaar, phir bhi na aaye to bas uthao
+                val ready = reject || (accept && (wantsSpeaker(t) || isFinal || now - matchedAt > 1000L))
+                if (ready) {
+                    handler.post {
+                        if (ringing) {
+                            DebugLogger.log("CALL", "Suna: $t")
+                            if (reject) {
+                                rejectCall()
+                            } else {
+                                if (wantsSpeaker(t)) JarvisEvents.speakerUntil = System.currentTimeMillis() + 20_000L
+                                acceptCall()
+                            }
+                        }
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+        }, { last ->
+            DebugLogger.log("CALL", "Live sunna khatam. Aakhri suna: $last")
+        })
     }
 
     // Wav file ki sabse tez awaaz naapta hai. 0 ke aaspaas matlab mic ko kuch mila hi nahi
@@ -334,7 +377,7 @@ class PhoneCallHandler(
 
     // Naye Android (12+) mein setCommunicationDevice, purane mein isSpeakerphoneOn. Teen baar koshish
     private fun enableSpeaker(attempt: Int) {
-        if (!inCall || attempt > 3) return
+        if (!inCall || attempt > 14 || speakerClicked) return
         speakerTouched = true
         try {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -347,12 +390,15 @@ class PhoneCallHandler(
                 } else {
                     DebugLogger.log("CALL", "Speaker device list mein nahi mila")
                 }
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = true
             } else {
                 @Suppress("DEPRECATION")
                 am.isSpeakerphoneOn = true
             }
+            @Suppress("DEPRECATION")
             val on = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                am.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                am.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER || am.isSpeakerphoneOn
             } else {
                 @Suppress("DEPRECATION")
                 am.isSpeakerphoneOn
