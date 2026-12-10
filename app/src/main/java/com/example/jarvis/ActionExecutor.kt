@@ -14,6 +14,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.provider.AlarmClock
+import android.view.KeyEvent
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.provider.Settings
@@ -267,6 +268,13 @@ class ActionExecutor(private val context: Context) {
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(i)
             DebugLogger.log("MUSIC", "Spotify ko bheja: $query")
+            // Spotify khul kar ruka rahe to 3 second baad "play" bhi daba dete hain
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                try {
+                    audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY))
+                    audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY))
+                } catch (_: Exception) {}
+            }, 3000)
             true
         } catch (e: Exception) {
             DebugLogger.log("MUSIC", "Spotify play nahi hua, search khol raha hoon: ${e.message}")
