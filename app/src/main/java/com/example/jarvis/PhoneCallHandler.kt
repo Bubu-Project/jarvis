@@ -201,9 +201,9 @@ class PhoneCallHandler(
         val name = if (!num.isNullOrBlank()) lookupName(num) else null
         lastName = name
         val say = when {
-            name != null -> "सर, $name का फ़ोन। उठाऊँ?"
-            !num.isNullOrBlank() -> "सर, अनजान नंबर का फ़ोन। उठाऊँ?"
-            else -> "सर, फ़ोन आ रहा है। उठाऊँ?"
+            name != null -> "सर, $name का फ़ोन आ रहा है। उठाऊँ या काट दूँ?"
+            !num.isNullOrBlank() -> "सर, एक अनजान नंबर से फ़ोन आ रहा है। उठाऊँ या काट दूँ?"
+            else -> "सर, फ़ोन आ रहा है। उठाऊँ या काट दूँ?"
         }
         DebugLogger.log("CALL", say)
         speaker.speak(say, loud = true) { startDecision() }
