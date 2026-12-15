@@ -12,6 +12,11 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
+import java.util.concurrent.TimeUnit
+import okhttp3.Request
+import okhttp3.OkHttpClient
+import android.os.Looper
+import android.os.Handler
 import android.os.Build
 import android.provider.AlarmClock
 import android.view.KeyEvent
@@ -291,15 +296,58 @@ class ActionExecutor(private val context: Context) {
     }
 
     // ---------------- YouTube / Apps ----------------
-    fun playOnYoutube(query: String) {
+    private val ytClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private fun openUrl(url: String, pkg: String?) {
         try {
-            val intent = Intent(
-                Intent.ACTION_VIEW,
-                Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(query)}")
-            )
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+            val i = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            if (pkg != null && isInstalled(pkg)) i.setPackage(pkg)
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(i)
         } catch (_: Exception) {}
+    }
+
+    // Gaane ka sabse upar wala video dhundhkar seedha chalata hai (search page par ruka nahi rehta).
+    // Internet chahiye. Video na mile to pehle jaisa search page khulta hai
+    fun playOnYoutube(query: String) {
+        val searchUrl = "https://www.youtube.com/results?search_query=${Uri.encode(query)}"
+        Thread {
+            var id: String? = null
+            try {
+                val req = Request.Builder()
+                    .url("$searchUrl&hl=en&gl=IN")
+                    .header(
+                        "User-Agent",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                    )
+                    .header("Accept-Language", "en-IN,en;q=0.9,hi;q=0.8")
+                    .header("Cookie", "CONSENT=YES+1")
+                    .build()
+                ytClient.newCall(req).execute().use { r ->
+                    val html = r.body?.string() ?: ""
+                    id = Regex("\"videoRenderer\":\\{\"videoId\":\"([A-Za-z0-9_-]{11})\"")
+                        .find(html)?.groupValues?.get(1)
+                        ?: Regex("\"videoId\":\"([A-Za-z0-9_-]{11})\"").find(html)?.groupValues?.get(1)
+                }
+            } catch (e: Exception) {
+                DebugLogger.log("MUSIC", "YouTube search nahi chali: ${e.message}")
+            }
+            val vid = id
+            Handler(Looper.getMainLooper()).post {
+                if (vid != null) {
+                    DebugLogger.log("MUSIC", "YouTube par seedha chala raha hoon: $vid")
+                    openUrl("https://www.youtube.com/watch?v=$vid", "com.google.android.youtube")
+                } else {
+                    DebugLogger.log("MUSIC", "Video nahi mila, search page khol raha hoon")
+                    openUrl(searchUrl, "com.google.android.youtube")
+                }
+            }
+        }.start()
     }
 
     fun openApp(appName: String): Boolean {
