@@ -7,6 +7,9 @@ package com.example.jarvis
 //   "kuch..." = command chala, ye vaakya bolo
 class CommandRouter(private val ex: ActionExecutor, private val sys: SystemActions) {
 
+    // Bina ऐप ka naam bole "गाना बजाओ" par kaun sa chale: "youtube" ya "spotify"
+    private val defaultMusic = "youtube"
+
     // Hindi ke milte-julte akshar ek jaise bana deta hai (ी/ि, ू/ु, ै/े, ॉ/ो, nukta wagairah)
     private fun norm(s: String): String = s.lowercase()
         .replace("\u093C", "")
@@ -246,7 +249,7 @@ class CommandRouter(private val ex: ActionExecutor, private val sys: SystemActio
             has("youtube", "यूट्यूब", "गाना", "play", "प्ले", "spotify", "स्पॉटिफाई", "स्पोटिफाई") -> {
                 val wantsYoutube = has("youtube", "यूट्यूब")
                 val wantsSpotify = has("spotify", "स्पॉटिफाई", "स्पोटिफाई") ||
-                    (!wantsYoutube && ex.isInstalled("com.spotify.music"))
+                    (!wantsYoutube && defaultMusic == "spotify" && ex.isInstalled("com.spotify.music"))
                 // poore shabd hatate hain, taaki gaane ke naam ke andar ke akshar na katein
                 val q = dropWords(
                     "youtube", "यूट्यूब", "spotify", "स्पॉटिफाई", "स्पोटिफाई", "play", "प्ले", "पर", "में", "on",
